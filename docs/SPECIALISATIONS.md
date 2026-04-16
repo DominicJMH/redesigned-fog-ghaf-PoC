@@ -1,8 +1,8 @@
-# NixOS Build Deduplication Test Prototype
+# Specialisations + Unified Kernel Strategy
 
 ## Purpose
 
-This folder contains a self-contained test prototype for the **Unified Kernel + Specialisations** strategies from `build-deduplication-analysis.md`.
+This prototype demonstrates two complementary strategies working together:
 
 **Unified Kernel** — one kernel build with all variant drivers compiled as modules, shared by every target.
 **Specialisations** — one base NixOS evaluation with per-target specialisations that override only userspace config.
@@ -45,17 +45,17 @@ See **[UNIFIED-KERNEL.md](UNIFIED-KERNEL.md)** for the full analysis including:
 ┌─────────────────────────────────────────────────────────────────┐
 │                    BASE SYSTEM (built ONCE)                     │
 │                                                                 │
-│  unified-kernel.nix          All variant drivers as modules     │
-│  default.nix                 Shared services, packages, config  │
-│  verify-dedup.nix            Verification tooling               │
+│  kernel/unified.nix        All variant drivers as modules       │
+│  base.nix                  Shared services, packages, config    │
+│  verify-dedup.nix          Verification tooling                 │
 │                                                                 │
 │  Kernel: built ONCE, shared by all specialisations              │
 │  Closure: evaluated ONCE, inherited by all specialisations      │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│  specialisation/salukiv3     hostname + NIC config + boot param │
-│  specialisation/salukiv3s    hostname + NIC config + boot param │
-│  specialisation/salukiv3m    hostname + dual-NIC config + param │
+│  specialisation/salukiv3     hostname + camera + NIC config     │
+│  specialisation/salukiv3s    hostname + camera + switch + NIC   │
+│  specialisation/salukiv3m    hostname + camera + dual NIC       │
 │                                                                 │
 │  Each adds: ~5-10 unique store paths (etc, systemd units)       │
 │  Each shares: ~99% of base closure (kernel, packages, services) │
@@ -69,22 +69,62 @@ See **[UNIFIED-KERNEL.md](UNIFIED-KERNEL.md)** for the full analysis including:
 
 ## What This Prototype Demonstrates
 
-### Unified Kernel (`unified-kernel.nix`)
-Applies a superset of all variant-specific kernel config options in the base system using `extraStructuredConfig` (no patch file needed):
+### Unified Kernel (`kernel/unified.nix`)
+Applies a superset of all variant-specific kernel config options in the base system using `extraStructuredConfig`:
 - `RTC_DRV_DS1307=m` — stand-in for PCF85263 RTC (v3s/v3m/v3x)
 - `TI_ADS1015=m` — stand-in for ADS1015 ADC (v3s/v3m)
 - `INV_ICM42600=m` — stand-in for ICM42600 IMU (v3s/v3m)
 
-All compiled as modules, so they only load at runtime if matching hardware is present.
+The real ARM64 patch from fog-ghaf is included at `kernel/patches/saluki-kernel-changes.patch` as a reference artifact — stored as ONE file, demonstrating the unified approach. In fog-ghaf this identical patch exists at two separate paths, causing two kernel builds.
 
-### Base System (`default.nix`)
+### Base System (`base.nix`)
 Simulates the shared fog-ghaf config that is identical across all hardware targets:
-- Imports `unified-kernel.nix` (unified kernel) and `verify-dedup.nix` (verification tools)
+- Imports `kernel/unified.nix` (unified kernel) and `verify-dedup.nix` (verification tools)
 - Common packages (vim, htop, tree, curl — standing in for the real fog-common packages)
 - A mock "fog-service" systemd oneshot (standing in for the 13+ host services from orin.nix)
 - Common networking config (bridge interface, firewall disabled)
 - XFCE desktop + SSH for VM access
-- A `/etc/base-info` marker file proving the base config is applied
+
+### Variant Directories (`variants/*/default.nix`)
+
+Each variant is a self-contained directory. Open one `default.nix` and see everything about that variant — no jumping between 5 files:
+
+| Directory | Simulates | Key Features |
+|-----------|-----------|--------------|
+| `variants/salukiv3/` | Saluki v3 | Toshiba camera import, single NIC, gpio-keys DTS |
+| `variants/salukiv3s/` | Saluki v3s | GMSL2 camera + ethernet-switch imports, single NIC, 301-line DTS |
+| `variants/salukiv3m/` | Saluki v3m | GMSL2 camera import, dual NIC, overlay DTS + PCI passthrough DTS |
+
+Each variant:
+1. Imports the peripheral modules it needs (camera, switch) from `peripherals/`
+2. Sets a unique hostname
+3. Has co-located `.dts` files documenting the real hardware topology
+4. Shows the production kernel patch and DT overlay code as comments
+5. Configures `systemd.network.links` for NIC naming
+
+### Peripheral Modules (`peripherals/`)
+
+Plain NixOS config fragments — no `mkEnableOption`/`mkIf` boilerplate. Variants import them directly:
+
+```nix
+# In variants/salukiv3s/default.nix:
+imports = [
+  ../../peripherals/camera-gmsl2.nix
+  ../../peripherals/ethernet-switch.nix
+];
+```
+
+The specialisation mechanism handles "which variant gets which config." No dispatcher module needed.
+
+### Co-located Device Trees
+
+Each variant directory contains its real `.dts` files from fog-ghaf:
+- `salukiv3/salukiv3-gpio-keys.dts` — 32 lines (power button)
+- `salukiv3s/salukiv3s-overlay.dts` — 301 lines (tachometer, ADS1015 ADC, ICM42602 IMU, USB, GPIO)
+- `salukiv3m/salukiv3m-overlay.dts` — 300 lines (similar to v3s)
+- `salukiv3m/salukiv3m-pci-passthrough.dts` — 26 lines (IOMMU isolation for dual NIC)
+
+These are reference artifacts on x86_64. On real Jetson hardware they would be applied via `hardware.deviceTree.overlays`.
 
 ### Verification Scripts (`verify-dedup.nix`)
 Three scripts available inside the VM:
@@ -92,54 +132,41 @@ Three scripts available inside the VM:
 - **`verify-kernel-sharing`** — prove all specialisations use the exact same kernel derivation path
 - **`verify-closure-sharing`** — measure store path overlap between base and each specialisation
 
-### Specialisation Variants (`variants/*.nix`)
-
-Each file is a NixOS module representing one hardware target's **userspace-only** delta. None of them touch the kernel — that's the whole point.
-
-| File | Simulates | Key Differences |
-|------|-----------|-----------------|
-| `variants/salukiv3.nix` | Saluki v3 | Hostname, toshiba camera marker, single NIC link config |
-| `variants/salukiv3s.nix` | Saluki v3s | Hostname, gmsl2 camera + ethernet-switch markers, single NIC link config |
-| `variants/salukiv3m.nix` | Saluki v3m | Hostname, gmsl2 camera marker, dual NIC link config (wiredinternet + wiredinternet2) |
-
-Each specialisation:
-1. Sets a unique hostname (`salukiv3-test`, `salukiv3s-test`, `salukiv3m-test`)
-2. Writes `/etc/variant-info` with the active variant name and hardware details
-3. Adds variant-specific kernel **boot parameters** (identification only — does NOT trigger kernel rebuild)
-4. Configures `systemd.network.links` (simulating NIC vendor:device differences per target)
-5. Adds variant-specific packages (simulating camera/switch modules)
-
-### Standalone Flake (`flake.nix`)
-This folder is a **self-contained flake** — it does not depend on the root fog-ghaf flake or any of its inputs. It only needs nixpkgs. This keeps it portable and fast to evaluate.
-
-Exposes:
-- `nixosConfigurations.specialisation-test` — the full NixOS system config
-- `packages.x86_64-linux.vm` (and `default`) — a QEMU VM script for immediate testing
+---
 
 ## File Structure
 
 ```
-test/specialisations/
-├── docs/
-│   ├── SPECIALISATIONS.md    # This file — overview + how-to
-│   ├── UNIFIED-KERNEL.md     # Deep dive on unified kernel: patch analysis + implementation plan
-│   └── VM-FACTORING.md       # VM factoring: analysis + implementation plan
-├── flake.nix                 # Self-contained flake (nixpkgs only)
-├── flake.lock                # Pinned nixpkgs
-├── default.nix               # Base system config + specialisation definitions
-├── unified-kernel.nix        # Unified kernel: superset kernel config for all variants
-├── verify-dedup.nix          # Verification scripts (show-variant, verify-kernel-sharing, etc.)
-└── variants/
-    ├── salukiv3.nix          # Saluki v3 specialisation (userspace only, no kernel changes)
-    ├── salukiv3s.nix         # Saluki v3s specialisation (userspace only, no kernel changes)
-    └── salukiv3m.nix         # Saluki v3m specialisation (userspace only, no kernel changes)
+.
+├── flake.nix                    # Self-contained flake (nixpkgs only)
+├── base.nix                     # Base system + specialisation definitions
+├── verify-dedup.nix             # Verification scripts
+├── kernel/
+│   ├── unified.nix              # Unified kernel config
+│   └── patches/
+│       └── saluki-kernel-changes.patch  # Real ARM64 patch (ONE copy)
+├── variants/
+│   ├── salukiv3/
+│   │   ├── default.nix          # Variant config (imports camera-toshiba)
+│   │   └── salukiv3-gpio-keys.dts
+│   ├── salukiv3s/
+│   │   ├── default.nix          # Variant config (imports camera-gmsl2 + switch)
+│   │   └── salukiv3s-overlay.dts
+│   └── salukiv3m/
+│       ├── default.nix          # Variant config (imports camera-gmsl2, dual NIC)
+│       ├── salukiv3m-overlay.dts
+│       └── salukiv3m-pci-passthrough.dts
+├── peripherals/
+│   ├── camera-toshiba.nix
+│   ├── camera-gmsl2.nix
+│   └── ethernet-switch.nix
+└── vms/                         # See VM-FACTORING.md
 ```
 
 ## How to Build and Test
 
 ### Build the VM
 ```bash
-cd test/specialisations
 nix build .#vm
 ```
 
@@ -155,7 +182,7 @@ XFCE desktop auto-logs in as `test` user (password: `test`, passwordless sudo). 
 ### Inside the VM
 
 ```bash
-# 1. See current status (shows variant, kernel info, strategies active)
+# 1. See current status
 show-variant
 
 # 2. Verify all specialisations share the same kernel (unified kernel)
@@ -163,31 +190,22 @@ verify-kernel-sharing
 # → [OK] salukiv3  kernel == base kernel
 # → [OK] salukiv3s kernel == base kernel
 # → [OK] salukiv3m kernel == base kernel
-# → RESULT: All specialisations share the same kernel derivation.
 
 # 3. Measure closure overlap (specialisations)
 verify-closure-sharing
 # → >95% overlap between base and each specialisation
 
-# 4. Switch to salukiv3s and verify
+# 4. Switch to salukiv3s
 sudo /run/current-system/specialisation/salukiv3s/bin/switch-to-configuration switch
 show-variant
 # → Active variant: salukiv3s
-
-# 5. Switch to salukiv3m (dual-NIC variant)
-sudo /run/current-system/specialisation/salukiv3m/bin/switch-to-configuration switch
-show-variant
-# → Active variant: salukiv3m
+# → Camera: gmsl2-alvium
+# → Ethernet-switch: microchip KSZ9477
 ```
 
-### Verify from the Host (Outside the VM)
+### Verify from the Host
 
 ```bash
-cd test/specialisations
-
-# Base system closure size
-nix path-info -rSh .#nixosConfigurations.specialisation-test.config.system.build.toplevel
-
 # Kernel derivation path (should be the same for base and all specialisations)
 nix eval .#nixosConfigurations.specialisation-test.config.system.build.kernel.drvPath
 ```
@@ -198,45 +216,42 @@ nix eval .#nixosConfigurations.specialisation-test.config.system.build.kernel.dr
 
 | Prototype | Real fog-ghaf Equivalent |
 |-----------|--------------------------|
-| `unified-kernel.nix` | New `modules/unified-kernel/default.nix` applying combined v3s+v3m+v3x patch |
-| `default.nix` base config | `orin.nix` + `fog-common` + `fog-host` + all shared modules |
-| `variants/salukiv3.nix` | `modules/saluki/v3/salukiv3.nix` (minus `boot.kernelPatches`) + v3 hardware `extraModules` |
-| `variants/salukiv3s.nix` | `modules/saluki/v3s/salukiv3s.nix` (minus `boot.kernelPatches`) + v3s hardware `extraModules` |
-| `variants/salukiv3m.nix` | `modules/saluki/v3m/salukiv3m.nix` (minus `boot.kernelPatches`) + v3m hardware `extraModules` |
-| Hostname change | `somvar` identifier propagated through the system |
-| `boot.kernelParams` | Identification only — real kernel patches moved to unified module |
-| `systemd.network.links` | NIC vendor:device ID matching for `wiredinternet` interface |
-| `/etc/variant-info` | Device identity / sysconf propagation |
+| `kernel/unified.nix` | New unified kernel module applying combined v3s+v3m+v3x patch |
+| `kernel/patches/saluki-kernel-changes.patch` | `modules/saluki/v3s/patches/salukiv3s-kernel-changes.patch` (but ONE copy, not two) |
+| `base.nix` base config | `orin.nix` + `fog-common` + `fog-host` + all shared modules |
+| `variants/salukiv3s/default.nix` | `modules/saluki/v3s/salukiv3s.nix` + `hardware/nvidia-jetson-orin-nx-salukiv3s.nix` (combined) |
+| `variants/salukiv3s/salukiv3s-overlay.dts` | `modules/saluki/v3s/dt/tegra234-p3767-p3768-salukiv3s.dts` (same file, co-located) |
+| `peripherals/camera-gmsl2.nix` | `modules/camera/camera-gmsl2-alvium.nix` (without mkEnableOption) |
+| `peripherals/ethernet-switch.nix` | `modules/ethernet-switch/switch-microchip.nix` (without mkEnableOption) |
+| Specialisation imports | `config-processor-hardware.nix` dispatcher (eliminated) |
+
+### Structural improvements over fog-ghaf
+
+| Concern | fog-ghaf (current) | This PoC |
+|---------|-------------------|----------|
+| Files to read per variant | 5+ across 4 directories | 1 file in 1 directory |
+| Kernel patches for v3s+v3m | 2 identical files at different paths | 1 file at `kernel/patches/` |
+| Peripheral module boilerplate | `mkEnableOption` + `mkIf` per module | Plain import |
+| Variant → module dispatch | `config-processor-hardware.nix` if/else | Specialisation imports directly |
+| Device tree location | Separate from variant config | Co-located in variant directory |
 
 ## Production Implementation Steps
 
 ### Step 1: Unified Kernel — Low risk, high impact
 
-1. Create `modules/unified-kernel/fog-unified-kernel.patch` — take the v3s patch as the base (it's a superset of v3m), add the one extra hunk from v3x for `debian.nvidia-tegra/rules.d/arm64.mk`
-2. Create `modules/unified-kernel/default.nix`:
-   ```nix
-   { pkgs, ... }: {
-     boot.kernelPatches = [{
-       name = "fog-unified-kernel-config";
-       patch = {
-         "36.4.3" = ./fog-unified-kernel.patch;
-         "36.4.4" = ./fog-unified-kernel.patch;
-       }."${pkgs.nvidia-jetpack.l4tMajorMinorPatchVersion}";
-     }];
-   }
-   ```
-3. Register in `modules/flake-module.nix` as `unified-kernel`
-4. Add `self.nixosModules.unified-kernel` to the shared module list in `config-processor-hardware.nix`
-5. Remove `boot.kernelPatches` from `modules/saluki/v3s/salukiv3s.nix`, `v3m/salukiv3m.nix`, `v3x/salukiv3x.nix`
-6. Verify: `nix eval` the kernel `.drvPath` for all targets — should all be identical
+1. Create `modules/unified-kernel/fog-unified-kernel.patch` — take the v3s patch as base, add the extra v3x hunk
+2. Create `modules/unified-kernel/default.nix` with `boot.kernelPatches`
+3. Register in `modules/flake-module.nix`, add to shared module list
+4. Remove `boot.kernelPatches` from `salukiv3s.nix`, `salukiv3m.nix`, `salukiv3x.nix`
+5. Verify: `nix eval` the kernel `.drvPath` for all targets — should all be identical
 
-### Step 2: Specialisations — Medium risk, needs flash format work
+### Step 2: Restructure variant modules (optional, bigger change)
 
-This is harder in production due to:
-- **Different `somType` values** (`nx` vs `agx` vs `agx-industrial`) load different upstream Ghaf hardware modules, preventing a single base system. Would need 2-3 base systems at minimum.
-- **Jetson flash format** expects one system per image. Specialisations produce bootloader entries for runtime switching. Would need a post-processing pipeline to extract per-specialisation toplevels for flashing.
-- **`mkForce` priority conflicts** — fog-ghaf uses `lib.mkForce` ~20 times. Specialisation config merges via standard module priority — needs careful auditing.
-- **Cross-compilation** uses `extendModules` already — need to verify specialisations survive this extension.
+The structural improvements demonstrated here (co-located DTS, no dispatcher, simplified peripherals) could be adopted incrementally:
+
+1. Move device tree files into the variant directory alongside the module `.nix` file
+2. Replace `mkEnableOption`/`mkIf` on peripheral modules with direct imports where possible
+3. Evaluate whether `config-processor-hardware.nix` can be simplified or removed
 
 ### Recommended order
 1. **Unified Kernel** — do this first, standalone, low risk
@@ -246,7 +261,8 @@ This is harder in production due to:
 
 ## Caveats
 
-- **First build compiles a kernel**: The `extraStructuredConfig` in `unified-kernel.nix` changes the kernel config, so it can't use the binary cache. Expect 10-30 minutes for the first build. Subsequent builds reuse the cached kernel.
-- **x86_64 only**: This prototype runs on x86_64 with generic kernel drivers as stand-ins. Real fog-ghaf targets aarch64 with Jetson-specific drivers.
-- **No VMs in this prototype**: Real fog-ghaf runs net-vm and admin-vm as microvms. This prototype doesn't include microvm testing — that's a separate concern (see VM factoring strategy).
+- **First build compiles a kernel**: The `extraStructuredConfig` changes the kernel config, so it can't use the binary cache. Expect 10-30 minutes for the first build. Subsequent builds reuse the cached kernel.
+- **x86_64 only**: This prototype runs on x86_64 with generic kernel drivers as stand-ins. The NixOS module system, specialisations, and `boot.kernelPatches` work identically on aarch64 — the PoC could be extended to target both architectures.
+- **Device trees are reference artifacts**: The `.dts` files are real fog-ghaf artifacts but cannot be applied on x86_64 (`hardware.deviceTree.overlays` is ARM-specific). They document the hardware topology each variant needs.
+- **Peripheral modules are stubs**: The camera and ethernet-switch modules install stand-in packages and write marker files. In production they would patch nvidia-oot-modules and apply device tree overlays.
 - **`mkForce` interactions**: The real config uses `lib.mkForce` extensively. Specialisation config merges using the standard NixOS module system priority. Need to verify `mkForce` in specialisation config overrides base correctly.

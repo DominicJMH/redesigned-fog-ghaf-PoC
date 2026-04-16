@@ -1,0 +1,344 @@
+/dts-v1/;
+/plugin/;
+#include <dt-bindings/clock/tegra234-clock.h>
+#include <dt-bindings/gpio/tegra234-gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/input/linux-event-codes.h>
+#include <dt-bindings/input/gpio-keys.h>
+#include <dt-bindings/gpio/gpio.h>
+
+/ {
+   overlay-name = "Tachometer configuration";
+   compatible = "nvidia,p3768-0000+p3767-0000";
+   fragment@0 {
+       target-path = "/bus@0";
+
+       __overlay__ {
+           tachometer@39c0000 {
+               compatible = "nvidia,pwm-tegra234-tachometer";
+               reg = <0x00000000 0x039C0000 0x00000000 0x00000010>;
+               clocks = <0x3 0x98>;
+               clock-names = "tach";
+               resets = <0x3 0x5f>;
+               reset-names = "tach";
+               status = "okay";
+
+               capture-window-length = <4>;
+               pulse-per-rev = <4>;
+               lower-threshold = <0>;
+               upper-threshold = <0x000fffff>;
+               disable-clk-gate;
+               #pwm-cells = <2>;
+           };
+       };
+   };
+
+   fragment@1 {
+       target-path = "/bus@0/padctl@3520000/pads/usb2/lanes";
+       __overlay__ {
+           usb2_0_lane: usb2-0 { status = "okay"; };
+           usb2_1_lane: usb2-1 { status = "okay"; };
+           usb2_2_lane: usb2-2 { status = "okay"; };
+       };
+   };
+   fragment@3 {
+       target-path = "/bus@0/padctl@3520000/pads/usb3/lanes";
+       __overlay__ {
+           usb3_0_lane: usb3-0 { status = "okay"; };
+           usb3_1_lane: usb3-1 { status = "okay"; };
+           usb3_2_lane: usb3-2 { status = "okay"; };
+       };
+   };
+
+   fragment@4 {
+      target-path = "/bus@0/padctl@3520000";
+      __overlay__ {
+        /delete-node/ ports;
+      };
+   };
+   fragment@5 {
+      target-path = "/bus@0/padctl@3520000";
+      __overlay__ {
+        status = "okay";
+        ports {
+            usb2-0 {
+                port {
+                    hs_nv_usbc0: endpoint {
+                        remote-endpoint = <&hd3ss3220_p0>;
+                    };
+                };
+            };
+            usb2-1 {
+                vbus-supply = <&vdd_5v0_sys>;
+                port {
+                    hs_nv_usbc1: endpoint {
+                        remote-endpoint = <&hs_ucsi_nv_usbc1>;
+                    };
+                };
+            };
+            usb2-2 {
+                port {
+                    hs_nv_usbc2: endpoint {
+                        remote-endpoint = <&hs_ucsi_nv_usbc2>;
+                    };
+                };
+            };
+            usb3-0 {
+                port {
+                    ss_nv_usbc1: endpoint {
+                        remote-endpoint = <&ss_ucsi_nv_usbc1>;
+                    };
+                };
+            };
+            usb3-2 {
+                nvidia,usb2-companion = <2>;
+                status = "okay";
+                port {
+                    ss_nv_usbc2: endpoint {
+                        remote-endpoint = <&ss_ucsi_nv_usbc2>;
+                    };
+                };
+            };
+        };
+      };
+   };
+     fragment@6 {
+        target-path = "/bus@0/i2c@c250000";
+        __overlay__ {
+            hd3ss3220@47 {
+                compatible = "ti,hd3ss3220";
+                reg = <0x47>;
+                interrupt-parent = <&gpio>;
+                interrupts = <TEGRA234_MAIN_GPIO(Q, 5) IRQ_TYPE_LEVEL_LOW>;
+                status = "okay";
+
+                ports {
+                    #address-cells = <1>;
+                    #size-cells = <0>;
+                    port@1 {
+                        reg = <1>;
+                        hd3ss3220_p0: endpoint {
+                            remote-endpoint = <&hs_nv_usbc0>;
+                        };
+                    };
+                };
+            };
+        };
+    };
+
+    fragment@7 {
+        target-path = "/bus@0/i2c@c240000";
+        __overlay__ {
+            typec@8 {
+                compatible = "cypress,cypd4226";
+                reg = <0x08>;
+                interrupt-parent = <&gpio>;
+                interrupts = <TEGRA234_MAIN_GPIO(AC, 6) IRQ_TYPE_LEVEL_LOW>;
+                firmware-name = "nvidia,jetson-agx-xavier";
+                status = "okay";
+
+                #address-cells = <1>;
+                #size-cells = <0>;
+
+                typec_nv_usbc1: connector@0 {
+                    compatible = "usb-c-connector";
+                    reg = <0>;
+                    label = "USB-C";
+                    data-role = "host";
+
+                    ports {
+                        #address-cells = <1>;
+                        #size-cells = <0>;
+
+                        port@0 {
+                            reg = <0>;
+                            hs_ucsi_nv_usbc1: endpoint {
+                                remote-endpoint = <&hs_nv_usbc1>;
+                            };
+                        };
+
+                        port@1 {
+                            reg = <1>;
+                            ss_ucsi_nv_usbc1: endpoint {
+                                remote-endpoint = <&ss_nv_usbc1>;
+                            };
+                        };
+                    };
+                };
+
+                typec_nv_usbc2: connector@1 {
+                    compatible = "usb-c-connector";
+                    reg = <1>;
+                    label = "USB-C";
+                    data-role = "host";
+
+                    ports {
+                        #address-cells = <1>;
+                        #size-cells = <0>;
+
+                        port@0 {
+                            reg = <0>;
+                            hs_ucsi_nv_usbc2: endpoint {
+                                remote-endpoint = <&hs_nv_usbc2>;
+                            };
+                        };
+
+                        port@1 {
+                            reg = <1>;
+                            ss_ucsi_nv_usbc2: endpoint {
+                                remote-endpoint = <&ss_nv_usbc2>;
+                            };
+                        };
+                    };
+                };
+            };
+
+            eeprom@50 {
+                compatible = "atmel,24c64";
+                reg = <0x50>;
+                pagesize = <32>;
+            };
+
+            adc@48 {
+                compatible = "ti,ads1015";
+                reg = <0x48>;
+                #address-cells = <1>;
+                #size-cells = <0>;
+                channel@4 { reg = <4>; };
+                channel@5 { reg = <5>; };
+                channel@6 { reg = <6>; };
+                channel@7 { reg = <7>; };
+            };
+
+            adc@49 {
+                compatible = "ti,ads1015";
+                reg = <0x49>;
+                #address-cells = <1>;
+                #size-cells = <0>;
+                channel@4 { reg = <4>; };
+                channel@5 { reg = <5>; };
+                channel@6 { reg = <6>; };
+                channel@7 { reg = <7>; };
+            };
+        };
+    };
+    fragment@8 {
+        target-path = "/bus@0/i2c@3160000";
+        __overlay__ {
+            eeprom@57 {
+                status = "disabled";
+            };
+
+            gpio@20 {
+                compatible = "nxp,pcal6416";
+                reg = <0x20>;
+                gpio-controller;
+                #gpio-cells = <2>;
+                interrupt-parent = <&gpio>;
+                interrupts = <TEGRA234_MAIN_GPIO(P, 6) IRQ_TYPE_LEVEL_LOW>;
+                ngpios = <16>;
+                gpio-line-names =
+                    "NV_PG_REG",
+                    "ETH_PG_REG",
+                    "NV_PG_PWR_OUT_5V",
+                    "NV_PG_VBUS0",
+                    "NV_PG_VBUS1",
+                    "NV_PG_VBUS2",
+                    "PWR_OUT_PG",
+                    "CAM_PG",
+                    "GPIO_P1_0",
+                    "GPIO_P1_1",
+                    "GPIO_P1_2",
+                    "GPIO_P1_3",
+                    "GPIO_P1_4",
+                    "GPIO_P1_5",
+                    "PD_VCC_PG",
+                    "BUTTON_INT";
+            };
+        };
+    };
+
+    fragment@9 {
+        target-path = "/bus@0/spi@3210000";
+        __overlay__ {
+            status = "okay";
+
+            spi@0 {
+                status = "disabled";
+            };
+
+            spi@1 {
+                status = "disabled";
+            };
+
+            icm42602@0 {
+                compatible = "invensense,icm42605";
+                reg = <0>;
+                spi-max-frequency = <10000000>;
+                spi-cpha;
+                spi-cpol;
+                interrupt-parent = <&gpio_aon>;
+                interrupts = <TEGRA234_AON_GPIO(CC, 0) IRQ_TYPE_EDGE_FALLING>;
+            };
+
+            flash-nor@0 {
+                compatible = "jedec,spi-nor";
+                reg = <1>;
+                spi-max-frequency = <10000000>;
+                nvidia,rx-clk-tap-delay = <0>;
+                nvidia,tx-clk-tap-delay = <16>;
+            };
+        };
+    };
+    fragment@10 {
+        target-path = "/bus@0/padctl@3520000";
+        __overlay__ {
+            pads {
+                usb3 {
+                    lanes {
+                        usb3-2 {
+                            nvidia,function = "xusb";
+                            status = "okay";
+                        };
+                    };
+                };
+            };
+        };
+    };
+    fragment@11 {
+        target-path = "/bus@0/usb@3550000";
+        __overlay__ {
+            phy-names = "usb2-0", "usb3-1";
+        };
+    };
+    fragment@12 {
+        target-path = "/bus@0/usb@3610000";
+        __overlay__ {
+            status = "okay";
+
+            phys = <&usb2_0_lane>,
+                   <&usb2_1_lane>,
+                   <&usb2_2_lane>,
+                   <&usb3_0_lane>,
+                   <&usb3_1_lane>,
+                   <&usb3_2_lane>;
+
+            phy-names = "usb2-0", "usb2-1", "usb2-2", "usb3-0", "usb3-1", "usb3-2";
+        };
+    };
+    fragment@13 {
+       target-path = "/gpio-keys";
+       __overlay__ {
+                compatible = "gpio-keys";
+
+                key-power {
+                        label = "Power";
+                        gpios = <&gpio TEGRA234_MAIN_GPIO(N, 1) GPIO_ACTIVE_LOW>;
+                        linux,input-type = <EV_KEY>;
+                        linux,code = <KEY_POWER>;
+                        wakeup-event-action = <EV_ACT_ASSERTED>;
+                        wakeup-source;
+                };
+       };
+   };
+};

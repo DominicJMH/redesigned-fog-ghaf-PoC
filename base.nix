@@ -14,7 +14,7 @@
 { lib, pkgs, ... }: {
 
   imports = [
-    ./unified-kernel.nix   # Unified kernel: one kernel for all targets
+    ./kernel/unified.nix   # Unified kernel: one kernel for all targets
     ./verify-dedup.nix     # Verification scripts
   ];
 
@@ -92,15 +92,15 @@
 
   specialisation = {
     salukiv3.configuration = {
-      imports = [ ./variants/salukiv3.nix ];
+      imports = [ ./variants/salukiv3 ];
     };
 
     salukiv3s.configuration = {
-      imports = [ ./variants/salukiv3s.nix ];
+      imports = [ ./variants/salukiv3s ];
     };
 
     salukiv3m.configuration = {
-      imports = [ ./variants/salukiv3m.nix ];
+      imports = [ ./variants/salukiv3m ];
     };
   };
 

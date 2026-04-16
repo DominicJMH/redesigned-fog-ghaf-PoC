@@ -54,7 +54,7 @@ Each Saluki variant applies different `boot.kernelPatches`, forcing a **separate
 
 ## Solution: Unified Superset Patch
 
-Create one patch that is the union of all three:
+Create one patch that is the union of all three. This prototype stores it at **`kernel/patches/saluki-kernel-changes.patch`** — a single file instead of the two duplicates in fog-ghaf:
 
 ```diff
 diff --git a/arch/arm64/configs/defconfig b/arch/arm64/configs/defconfig
@@ -100,7 +100,49 @@ diff --git a/debian.nvidia-tegra/rules.d/arm64.mk b/debian.nvidia-tegra/rules.d/
 +do_odm_drivers = true
 ```
 
-## Implementation Plan
+## How This Prototype Implements It
+
+### Functional mechanism (x86_64)
+
+Since the real ARM64 patch can't apply to an x86_64 kernel, `kernel/unified.nix` uses `extraStructuredConfig` with x86_64-equivalent drivers:
+
+```nix
+boot.kernelPatches = [{
+  name = "fog-unified-drivers";
+  patch = null;
+  extraStructuredConfig = with lib.kernel; {
+    RTC_DRV_DS1307 = module;     # stand-in for PCF85263
+    TI_ADS1015 = module;         # same driver, exists on x86_64
+    INV_ICM42600 = module;       # same driver, exists on x86_64
+    INV_ICM42600_I2C = module;
+  };
+}];
+```
+
+This is **actually functional** — the built kernel genuinely has these config options set. Verify inside the VM:
+```bash
+zcat /proc/config.gz | grep -E 'ADS1015|ICM42600|DS1307'
+```
+
+### Reference artifact (ARM64)
+
+The real patch is at `kernel/patches/saluki-kernel-changes.patch` — a verbatim copy from fog-ghaf. It demonstrates:
+- The exact format of the production patch
+- That v3s and v3m patches are identical (this is ONE file, not two)
+- What the unified superset patch would look like
+
+### Where each variant documents its kernel needs
+
+Each variant's `default.nix` has a header comment listing which kernel features it requires and pointing to the unified kernel config:
+
+```
+# Kernel: Needs PCF85263 RTC + ADS1015 ADC + ICM42600 IMU → in unified kernel
+#         See kernel/patches/saluki-kernel-changes.patch (shared with v3m)
+```
+
+The commented-out production `boot.kernelPatches` code in each variant shows exactly what fog-ghaf currently does and what the unified approach replaces.
+
+## Production Implementation Plan
 
 ### Step 1: Create the unified patch
 
@@ -140,12 +182,7 @@ unified-kernel.imports = [
 
 ### Step 4: Add to config-processor-hardware.nix
 
-Add `self.nixosModules.unified-kernel` to the shared module list (alongside `fog-common`, `fog-host`, etc.):
-
-```nix
-# In the `target` function's modules list:
-self.nixosModules.unified-kernel
-```
+Add `self.nixosModules.unified-kernel` to the shared module list (alongside `fog-common`, `fog-host`, etc.).
 
 ### Step 5: Remove per-variant kernel patches
 

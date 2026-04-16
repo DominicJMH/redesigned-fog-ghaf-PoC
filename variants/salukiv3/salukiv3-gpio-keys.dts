@@ -1,0 +1,31 @@
+/dts-v1/;
+/plugin/;
+#include <dt-bindings/gpio/tegra234-gpio.h>
+#include <dt-bindings/input/linux-event-codes.h>
+#include <dt-bindings/input/gpio-keys.h>
+#include <dt-bindings/gpio/gpio.h>
+
+/* Optional human-readable name */
+&{/} {
+    overlay-name = "tegra234-p3701-custom-salukiv3";
+};
+
+/ {
+   overlay-name = "Power Management Keys";
+   compatible = "nvidia,p3768-0000+p3767-0000";
+   fragment@0 {
+       target-path = "/gpio-keys";
+       __overlay__ {
+                compatible = "gpio-keys";
+
+                key-power {
+                        label = "Power";
+                        gpios = <&gpio TEGRA234_MAIN_GPIO(N, 1) GPIO_ACTIVE_LOW>;
+                        linux,input-type = <EV_KEY>;
+                        linux,code = <KEY_POWER>;
+                        wakeup-event-action = <EV_ACT_ASSERTED>;
+                        wakeup-source;
+                };
+       };
+   };
+};

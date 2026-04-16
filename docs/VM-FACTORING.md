@@ -98,7 +98,7 @@ AFTER (factored):
 
 ## How This Prototype Demonstrates It
 
-The flake exposes separate `nixosConfigurations` for each factored VM:
+The flake (`flake.nix`) exposes separate `nixosConfigurations` for each factored VM:
 
 ```nix
 nixosConfigurations = {
@@ -111,8 +111,6 @@ nixosConfigurations = {
 
 Verify from the host:
 ```bash
-cd test/specialisations
-
 # admin-vm: single derivation
 nix eval .#nixosConfigurations.admin-vm.config.system.build.toplevel.drvPath
 

@@ -1,0 +1,25 @@
+/*
+ * SPDX-FileCopyrightText: 2022-2026 TII (SSRC) and the Ghaf contributors
+ * SPDX-License-Identifier: CC-BY-SA-4.0
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+    overlay-name = "Saluki v3m PCI domain 7 ethernet passthrough";
+    compatible = "nvidia,p3768-0000+p3767-0000";
+
+    fragment@0 {
+        target-path = "/bus@0";
+        __overlay__ {
+            /*
+             * Keep the PCIe controller/root-port out of the same IOMMU group
+             * as endpoint 0007:01:00.0 so only the NIC is passed to NetVM.
+             */
+            pcie@141e0000 {
+                iommus = <>;
+            };
+        };
+    };
+};

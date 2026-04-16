@@ -1,0 +1,33 @@
+diff --git a/arch/arm64/configs/defconfig b/arch/arm64/configs/defconfig
+index 6a30dda..d204ea6 100644
+--- a/arch/arm64/configs/defconfig
++++ b/arch/arm64/configs/defconfig
+@@ -980,6 +980,7 @@ CONFIG_RTC_DRV_DS1307=m
+ CONFIG_RTC_DRV_HYM8563=m
+ CONFIG_RTC_DRV_MAX77686=y
+ CONFIG_RTC_DRV_RK808=m
++CONFIG_RTC_DRV_PCF85263=m
+ CONFIG_RTC_DRV_PCF85363=m
+ CONFIG_RTC_DRV_M41T80=m
+ CONFIG_RTC_DRV_RX8581=m
+@@ -1163,9 +1164,11 @@ CONFIG_MAX9611=m
+ CONFIG_QCOM_SPMI_VADC=m
+ CONFIG_QCOM_SPMI_ADC5=m
+ CONFIG_ROCKCHIP_SARADC=m
++CONFIG_TI_ADS1015=y
+ CONFIG_IIO_CROS_EC_SENSORS_CORE=m
+ CONFIG_IIO_CROS_EC_SENSORS=m
+ CONFIG_BMG160=m
++CONFIG_INV_ICM42600_SPI=m
+ CONFIG_IIO_ST_LSM6DSX=m
+ CONFIG_IIO_CROS_EC_LIGHT_PROX=m
+ CONFIG_SENSORS_ISL29018=m
+diff --git a/debian.nvidia-tegra-igx/rules.d/arm64.mk b/debian.nvidia-tegra-igx/rules.d/arm64.mk
+index 0af39e7..0771ca7 100644
+--- a/debian.nvidia-tegra-igx/rules.d/arm64.mk
++++ b/debian.nvidia-tegra-igx/rules.d/arm64.mk
+@@ -21,3 +21,4 @@ do_tools_bpftool = true
+ do_dtbs		= true
+ do_zfs		= false
+ do_libc_dev_package	= false
++do_odm_drivers = true
